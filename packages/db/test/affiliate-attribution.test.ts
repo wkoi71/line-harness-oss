@@ -372,11 +372,15 @@ describe('trackConversion + attribution integration', () => {
     insertFriend(sqlite, 'friend-x');
     insertAffiliate(sqlite, 'aff-1');
     insertLink(sqlite, { id: 'link-1', affiliateId: 'aff-1', refCode: 'refx' });
+    // trackConversion resolves attribution against the real clock (no `now`
+    // parameter), so this touch must be relative to it — a date relative to the
+    // fixed NOW fell out of the 90-day window three months after it was written.
+    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000 + 9 * 60 * 60_000);
     insertTouch(sqlite, {
       id: 't1',
       refCode: 'refx',
       friendId: 'friend-x',
-      createdAt: jstDaysAgo(2),
+      createdAt: twoDaysAgo.toISOString().slice(0, -1) + '+09:00',
     });
 
     const ev = (await trackConversion(db, {

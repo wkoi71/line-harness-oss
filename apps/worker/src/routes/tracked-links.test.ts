@@ -19,7 +19,7 @@ const dbMocks = {
 };
 vi.mock('@line-crm/db', () => dbMocks);
 
-const { trackedLinks } = await import('./tracked-links.js');
+const { trackedLinks, redirectTargetFor } = await import('./tracked-links.js');
 
 const LINE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Line/14.0.0';
@@ -220,5 +220,30 @@ describe('GET /t/:linkId — short codes', () => {
     expect(res.headers.get('location')).toContain(
       encodeURIComponent('https://worker.example.com/t/Ab3xY9k'),
     );
+  });
+});
+
+describe('GET /t/:linkId — attribution ref for LIFF targets', () => {
+  const LIFF_FORM = 'https://liff.line.me/2010831620-kYXEtFNt?form=0ec2d18e';
+
+  test('a tagged link to a LIFF page carries ref=<link id> so the LIFF side can attribute', async () => {
+    dbMocks.getTrackedLinkByIdOrShortCode.mockResolvedValue(
+      makeLink({ id: 'uuid-nfc', short_code: 'v4N29Ev', original_url: LIFF_FORM, tag_id: 'tag-nfc' }),
+    );
+    // Phone browser (NFC / camera QR): no LINE UA, so no in-app identification.
+    const res = await request({ DB: makeDb({}) }, 'Mozilla/5.0 Safari/605.1.15', '/t/v4N29Ev');
+    expect(res.status).toBe(302);
+    const location = new URL(res.headers.get('location')!);
+    expect(location.searchParams.get('ref')).toBe('uuid-nfc');
+    expect(location.searchParams.get('form')).toBe('0ec2d18e');
+  });
+
+  test('leaves links without tag/scenario, non-LIFF targets, and explicit refs untouched', () => {
+    const base = { id: 'l1', tag_id: 't1', scenario_id: null };
+    expect(redirectTargetFor({ ...base, tag_id: null, original_url: LIFF_FORM })).toBe(LIFF_FORM);
+    expect(redirectTargetFor({ ...base, original_url: 'https://example.com/lp' })).toBe('https://example.com/lp');
+    const explicit = `${LIFF_FORM}&ref=campaign`;
+    expect(redirectTargetFor({ ...base, original_url: explicit })).toBe(explicit);
+    expect(redirectTargetFor({ ...base, scenario_id: 's1', tag_id: null, original_url: LIFF_FORM })).toContain('ref=l1');
   });
 });

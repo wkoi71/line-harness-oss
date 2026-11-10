@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readState, writeState, jstDate, resolveVisitTagId, STAMP_GOAL } from './stamps.js';
+import { readState, writeState, resolveVisitTagId, STAMP_GOAL } from './stamps.js';
 
 describe('stamps: readState', () => {
   it('treats missing/empty metadata as an empty card', () => {
@@ -83,13 +83,6 @@ describe('stamps: writeState', () => {
       writeState('broken{', { count: 1, lastDate: null, rewardDates: [], rewardsPending: 0, rewardsTotal: 0 }),
     );
     expect(after.stamp_count).toBe(1);
-  });
-});
-
-describe('stamps: jstDate', () => {
-  it('extracts the calendar date used for the one-per-day rule', () => {
-    expect(jstDate('2026-07-25T23:59:59+09:00')).toBe('2026-07-25');
-    expect(jstDate('2026-07-26T00:00:01+09:00')).toBe('2026-07-26');
   });
 });
 

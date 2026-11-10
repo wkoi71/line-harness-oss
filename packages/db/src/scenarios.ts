@@ -518,6 +518,53 @@ export async function advanceFriendScenario(
     .run();
 }
 
+/**
+ * Rewind an enrollment so it runs again from just after `currentStepOrder`,
+ * with `started_at` reset to now. Works on completed rows too (it re-activates
+ * them). Leaves a row that the delivery cron has claimed ('delivering') alone,
+ * so a restart never races an in-flight push; returns false in that case.
+ */
+export async function restartFriendScenario(
+  db: D1Database,
+  id: string,
+  currentStepOrder: number,
+  nextDeliveryAt: string,
+): Promise<boolean> {
+  const now = jstNow();
+  const result = await db
+    .prepare(
+      `UPDATE friend_scenarios
+       SET current_step_order = ?,
+           next_delivery_at = ?,
+           status = 'active',
+           started_at = ?,
+           updated_at = ?
+       WHERE id = ? AND status != 'delivering'`,
+    )
+    .bind(currentStepOrder, nextDeliveryAt, now, now, id)
+    .run();
+  return (result.meta.changes ?? 0) > 0;
+}
+
+/** Stop a friend's unfinished enrollment in a scenario (no further steps are sent). */
+export async function stopFriendScenario(
+  db: D1Database,
+  friendId: string,
+  scenarioId: string,
+): Promise<void> {
+  const now = jstNow();
+  await db
+    .prepare(
+      `UPDATE friend_scenarios
+       SET status = 'completed',
+           next_delivery_at = NULL,
+           updated_at = ?
+       WHERE friend_id = ? AND scenario_id = ? AND status IN ('active', 'paused')`,
+    )
+    .bind(now, friendId, scenarioId)
+    .run();
+}
+
 export async function completeFriendScenario(
   db: D1Database,
   id: string,

@@ -3,6 +3,7 @@ import { getFriendByLineUserId, getLineAccounts, jstNow, type Friend } from '@li
 import { LineClient } from '@line-crm/line-sdk';
 import { verifyCallerLineUserId } from '../services/liff-auth.js';
 import { attachTagAndFireSideEffects } from '../services/friend-tag-attach.js';
+import { restartFollowUpOnRevisit } from '../services/revisit.js';
 import {
   businessDate,
   displayStatus,
@@ -64,11 +65,6 @@ export interface StampState {
   rewardDates: string[];
   rewardsPending: number;
   rewardsTotal: number;
-}
-
-/** JST calendar date (YYYY-MM-DD) used for the one-stamp-per-day rule. */
-export function jstDate(now: string = jstNow()): string {
-  return now.slice(0, 10);
 }
 
 function toInt(value: unknown): number {
@@ -278,7 +274,7 @@ stampRoutes.get('/api/liff/stamps/me', async (c) => {
     goal: STAMP_GOAL,
     rewardsPending: state.rewardsPending,
     rewardsTotal: state.rewardsTotal,
-    stampedToday: state.lastDate === jstDate(),
+    stampedToday: state.lastDate === businessDate(),
     displayName: resolved.friend.display_name,
     // Oldest voucher expires first, and that is the one `redeem` spends.
     rewardExpiresOn: expiryDate(state.rewardDates[0] ?? null),
@@ -356,7 +352,10 @@ stampRoutes.post('/api/liff/stamps/welcome/redeem', async (c) => {
   return c.json({ ok: true, usedAt, today: businessDate() });
 });
 
-/** Earn one stamp. Requires the in-store code and is capped at one per JST day. */
+/**
+ * Earn one stamp. Requires the in-store code and is capped at one per business
+ * day (rolls over at 05:00 JST), so a night that runs past midnight counts once.
+ */
 stampRoutes.post('/api/liff/stamps/claim', async (c) => {
   const resolved = await resolveFriend(c, c.env);
   if (resolved.status === 'invalid_token') return c.json({ error: 'unauthorized' }, 401);
@@ -369,7 +368,7 @@ stampRoutes.post('/api/liff/stamps/claim', async (c) => {
 
   const friend = resolved.friend;
   const state = readState(friend.metadata);
-  const today = jstDate();
+  const today = businessDate();
   if (state.lastDate === today) {
     return c.json(
       {
@@ -394,14 +393,15 @@ stampRoutes.post('/api/liff/stamps/claim', async (c) => {
   await persist(c.env.DB, friend, next);
 
   // A claim means the customer is standing in the shop, so mark the visit. The
-  // helper is idempotent — it only fires side effects (post-visit scenario
-  // enrolment, tag_change event) the first time — so repeat visitors re-stamp
-  // without re-enrolling. Best-effort for the same reason as the pushes below:
-  // the stamp is already committed and must not fail on a tagging error.
+  // helper only fires side effects (post-visit scenario enrolment, tag_change
+  // event) the first time; a repeat visitor instead gets the follow-up
+  // restarted from this visit. Best-effort for the same reason as the pushes
+  // below: the stamp is already committed and must not fail on a tagging error.
   const visitTagId = resolveVisitTagId(c.env);
   if (visitTagId) {
     try {
-      await attachTagAndFireSideEffects(c.env.DB, friend.id, visitTagId);
+      const { added } = await attachTagAndFireSideEffects(c.env.DB, friend.id, visitTagId);
+      if (!added) await restartFollowUpOnRevisit(c.env.DB, friend.id, visitTagId);
     } catch (err) {
       console.error('stamps: visit tag attach failed', err);
     }

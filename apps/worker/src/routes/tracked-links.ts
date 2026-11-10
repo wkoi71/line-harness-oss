@@ -278,6 +278,35 @@ function buildAppRedirectHtml(destinationUrl: string): string {
 </body></html>`;
 }
 
+/**
+ * Where /t sends the visitor. A link that carries a tag or scenario and points
+ * at a LIFF page gets `ref=<link id>` appended, so the LIFF page's
+ * /api/liff/link call attributes the friend to this link (applyRefAttribution
+ * resolves tracked-link ids).
+ *
+ * Without it, attribution only worked when the click itself identified the
+ * friend — i.e. inside LINE's in-app browser. QR codes and NFC tags open the
+ * phone's own browser, so in-store entry points attributed nobody. An explicit
+ * ref already on the URL wins.
+ */
+export function redirectTargetFor(link: {
+  id: string;
+  original_url: string;
+  tag_id: string | null;
+  scenario_id: string | null;
+}): string {
+  if (!link.tag_id && !link.scenario_id) return link.original_url;
+  let url: URL;
+  try {
+    url = new URL(link.original_url);
+  } catch {
+    return link.original_url;
+  }
+  if (url.hostname !== 'liff.line.me' || url.searchParams.has('ref')) return link.original_url;
+  url.searchParams.set('ref', link.id);
+  return url.toString();
+}
+
 // GET /t/:linkId — click tracking redirect (no auth, fast redirect)
 // :linkId accepts both the legacy UUID and the 7-char short code.
 trackedLinks.get('/t/:linkId', async (c) => {
@@ -375,7 +404,7 @@ trackedLinks.get('/t/:linkId', async (c) => {
     return c.html(buildAppRedirectHtml(link.original_url));
   }
 
-  return c.redirect(link.original_url, 302);
+  return c.redirect(redirectTargetFor(link), 302);
 });
 
 export { trackedLinks };

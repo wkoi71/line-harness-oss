@@ -10,12 +10,12 @@ import {
   jstNow,
   computeNextDeliveryAt,
   resolveStepContent,
-  addTagToFriend,
   type DeliveryMode,
 } from '@line-crm/db';
 import type { LineClient } from '@line-crm/line-sdk';
 import type { Message } from '@line-crm/line-sdk';
 import { jitterDeliveryTime, addJitter, sleep } from './stealth.js';
+import { attachTagAndFireSideEffects } from './friend-tag-attach.js';
 
 /**
  * Replace template variables in message content.
@@ -288,10 +288,12 @@ async function processSingleDelivery(
   }
 
   // 到達タグ付与 (advance / complete の後 = 再送が起きてもタグ付与は影響しない順序)
+  // 手動付与と同じ side effects (tag_added シナリオ enrollment + tag_change) を発火する。
+  // これがないと「あるシナリオの到達タグで次のシナリオを始める」連鎖が動かない。
   // 失敗してもログに残すだけで配信フローは止めない。
   if (currentStep.on_reach_tag_id) {
     try {
-      await addTagToFriend(db, friend.id, currentStep.on_reach_tag_id);
+      await attachTagAndFireSideEffects(db, friend.id, currentStep.on_reach_tag_id);
     } catch (err) {
       console.error(`[scenario] tag attach failed step=${currentStep.id}:`, err);
     }
