@@ -1,0 +1,124 @@
+name: Deploy yoru-line-mcp
+
+# YORU. 公式LINE を claude.ai から操作するリモートMCP（mcp-remote/）のデプロイ。
+# 本番の line-harness ワーカーとは別ワーカー（yoru-line-mcp）。D1/R2 には触れない。
+#
+# 起動条件: deploy/yoru-line-mcp ブランチへの push（mcp-remote/ かこのファイルが変わったとき）。
+# main への push では動かない。「このブランチに push する＝出す」と決めた行為として扱う。
+#
+# 必要な Actions シークレット:
+#   CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID  … 既存（本番デプロイと共用）
+#   YORU_MCP_GOOGLE_CLIENT_ID / YORU_MCP_GOOGLE_CLIENT_SECRET … Google Cloud プロジェクト yoru-line-mcp の OAuth クライアント
+#   YORU_MCP_HARNESS_API_KEY … LINE Harness の API キー（system/line/.mcp.json と同じもの）
+on:
+  push:
+    branches: [deploy/yoru-line-mcp]
+    paths:
+      - "mcp-remote/**"
+      - ".github/workflows/deploy-yoru-line-mcp.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-yoru-line-mcp
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'wkoi71/line-harness-oss'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp-remote
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      KV_TITLE: yoru-line-mcp-OAUTH_KV
+      EXPECTED_ORIGIN: https://yoru-line-mcp.yoru-line.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mcp-remote/package-lock.json
+
+      - name: Check secrets
+        env:
+          G_ID: ${{ secrets.YORU_MCP_GOOGLE_CLIENT_ID }}
+          G_SECRET: ${{ secrets.YORU_MCP_GOOGLE_CLIENT_SECRET }}
+          H_KEY: ${{ secrets.YORU_MCP_HARNESS_API_KEY }}
+        run: |
+          missing=""
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CLOUDFLARE_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -n "$G_ID" ] || missing="$missing YORU_MCP_GOOGLE_CLIENT_ID"
+          [ -n "$G_SECRET" ] || missing="$missing YORU_MCP_GOOGLE_CLIENT_SECRET"
+          [ -n "$H_KEY" ] || missing="$missing YORU_MCP_HARNESS_API_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::Actions シークレットが足りません:$missing"
+            exit 1
+          fi
+
+      - run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Ensure KV namespace
+        run: |
+          set -euo pipefail
+          find_id() {
+            npx wrangler kv namespace list 2>/dev/null \
+              | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s.slice(s.indexOf("[")));const n=a.find(x=>x.title===process.env.KV_TITLE);process.stdout.write(n?n.id:"")})'
+          }
+          ID=$(find_id || true)
+          if [ -z "$ID" ]; then
+            npx wrangler kv namespace create "$KV_TITLE"
+            ID=$(find_id)
+          fi
+          [ -n "$ID" ] || { echo "::error::KV namespace を作成・取得できませんでした（APIトークンに Workers KV Storage:Edit 権限があるか確認）"; exit 1; }
+          sed -i "s/REPLACE_WITH_KV_ID/$ID/" wrangler.jsonc
+          grep -q "$ID" wrangler.jsonc
+          echo "KV namespace: $ID"
+
+      - name: Deploy
+        run: npx wrangler deploy
+
+      - name: Put secrets
+        env:
+          G_ID: ${{ secrets.YORU_MCP_GOOGLE_CLIENT_ID }}
+          G_SECRET: ${{ secrets.YORU_MCP_GOOGLE_CLIENT_SECRET }}
+          H_KEY: ${{ secrets.YORU_MCP_HARNESS_API_KEY }}
+        run: |
+          set -euo pipefail
+          existing=$(npx wrangler secret list 2>/dev/null || echo "[]")
+          # 署名鍵・Cookie鍵は初回だけ生成する（毎回変えると発行済みのURLやログイン状態が無効になるため）
+          COOKIE=""; SIGN=""
+          echo "$existing" | grep -q '"COOKIE_ENCRYPTION_KEY"' || COOKIE=$(openssl rand -hex 32)
+          echo "$existing" | grep -q '"SIGNING_KEY"' || SIGN=$(openssl rand -hex 32)
+          COOKIE="$COOKIE" SIGN="$SIGN" node -e '
+            const o = {
+              GOOGLE_CLIENT_ID: process.env.G_ID,
+              GOOGLE_CLIENT_SECRET: process.env.G_SECRET,
+              HARNESS_API_KEY: process.env.H_KEY,
+            };
+            if (process.env.COOKIE) o.COOKIE_ENCRYPTION_KEY = process.env.COOKIE;
+            if (process.env.SIGN) o.SIGNING_KEY = process.env.SIGN;
+            require("fs").writeFileSync("/tmp/secrets.json", JSON.stringify(o));
+          '
+          npx wrangler secret bulk /tmp/secrets.json
+          rm -f /tmp/secrets.json
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          sleep 5
+          meta=$(curl -sf "$EXPECTED_ORIGIN/.well-known/oauth-authorization-server") || {
+            echo "::error::$EXPECTED_ORIGIN に届きません。Deploy ステップに出たURLと wrangler.jsonc の MCP_RESOURCE を確認"; exit 1; }
+          echo "$meta" | grep -q '"authorization_endpoint"'
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$EXPECTED_ORIGIN/mcp")
+          [ "$code" = "401" ] || { echo "::error::/mcp が認証なしで $code を返しました（401 のはず）"; exit 1; }
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X PUT "$EXPECTED_ORIGIN/upload/invalid.token")
+          [ "$code" = "403" ] || { echo "::error::/upload が不正トークンに $code を返しました（403 のはず）"; exit 1; }
+          echo "OK: OAuth メタデータ、/mcp の認証、/upload の署名チェック"

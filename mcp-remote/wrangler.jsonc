@@ -1,0 +1,29 @@
+/**
+ * YORU. 公式LINE を claude.ai のカスタムコネクタから操作するためのリモートMCPサーバー。
+ * 本番の yoru-line ワーカー（LINE Harness）とは別ワーカー。Harness の REST API を API キーで呼ぶだけ。
+ * デプロイ手順は README.md。
+ */
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "yoru-line-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-03-10",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": {
+    "MCP_RESOURCE": "https://yoru-line-mcp.yoru-line.workers.dev/mcp",
+    "HARNESS_API_URL": "https://yoru-line.yoru-line.workers.dev",
+    "HARNESS_ACCOUNT_ID": "8876e1b3-d033-433f-8d19-e3d9f9320d91",
+    "ALLOWED_EMAILS": "w.koi@aonamijapan.com,h.kawanabe@aonamijapan.com",
+    "HOSTED_DOMAIN": "aonamijapan.com"
+  },
+  "kv_namespaces": [
+    {
+      "binding": "OAUTH_KV",
+      // `npx wrangler kv namespace create OAUTH_KV` で作り、表示された id をここに貼る
+      "id": "REPLACE_WITH_KV_ID"
+    }
+  ],
+  "observability": { "enabled": true },
+  "dev": { "port": 8788 }
+}
