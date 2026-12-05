@@ -2,6 +2,7 @@
 // vars は wrangler.jsonc、secrets は `wrangler secret put` で入れる。
 interface Env {
 	OAUTH_KV: KVNamespace;
+	HARNESS?: Fetcher; // サービスバインディング（本番の yoru-line ワーカー）
 
 	// vars
 	MCP_RESOURCE: string; // 例: https://yoru-line-mcp.yoru-line.workers.dev/mcp

@@ -27,7 +27,11 @@ export class Harness {
 			headers["Content-Type"] = "application/json";
 			payload = JSON.stringify(body);
 		}
-		const res = await fetch(this.env.HARNESS_API_URL.replace(/\/$/, "") + path, { method, headers, body: payload });
+		const url = this.env.HARNESS_API_URL.replace(/\/$/, "") + path;
+		// 同じアカウント内のワーカーは workers.dev 経由で呼べない（Cloudflare の制限）ため、
+		// 本番ではサービスバインディング HARNESS 経由で呼ぶ。ローカル開発では通常の fetch。
+		const doFetch = this.env.HARNESS ? this.env.HARNESS.fetch.bind(this.env.HARNESS) : fetch;
+		const res = await doFetch(url, { method, headers, body: payload });
 		const json = (await res.json().catch(() => null)) as Envelope<T> | null;
 		if (!res.ok || !json?.success) {
 			throw new HarnessError(`${method} ${path} → ${res.status}: ${json?.error ?? "応答なし"}`);

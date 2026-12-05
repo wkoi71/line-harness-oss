@@ -24,6 +24,9 @@
       "id": "bff9a1e0dfd44ebea9a503f4bf9dcc28"
     }
   ],
+  // 本番 Harness（yoru-line ワーカー）へのサービスバインディング。
+  // 同じアカウント内のワーカー同士は workers.dev URL では通信できないため。
+  "services": [{ "binding": "HARNESS", "service": "yoru-line" }],
   "observability": { "enabled": true },
   "dev": { "port": 8788 }
 }
