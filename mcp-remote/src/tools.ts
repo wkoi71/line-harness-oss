@@ -99,7 +99,15 @@ export function registerTools(server: McpServer, env: Env): void {
 					recentBroadcasts: recent,
 					drafts: broadcasts.filter((b) => b.status === "draft").map((b) => ({ id: b.id, title: b.title, createdAt: b.createdAt })),
 					forms: forms.map((f) => ({ name: f.name, submissions: pick(f, "submit_count", "submitCount") ?? 0 })),
-					trackedLinks: links.map((l) => ({ name: l.name, clicks: pick(l, "click_count", "clickCount") ?? 0 })),
+					trackedLinks: (() => {
+						const named = links.filter((l) => !String(l.name ?? "").startsWith("auto:"));
+						const auto = links.filter((l) => String(l.name ?? "").startsWith("auto:"));
+						const autoClicks = auto.reduce((n, l) => n + (Number(pick(l, "click_count", "clickCount")) || 0), 0);
+						return [
+							...named.map((l) => ({ name: l.name, clicks: pick(l, "click_count", "clickCount") ?? 0 })),
+							...(auto.length ? [{ name: `自動生成リンク（${auto.length}本の合計）`, clicks: autoClicks }] : []),
+						];
+					})(),
 					notes: [
 						"lineOfficialStats は LINE 側の集計で、前日分が翌日に確定する。友だちが少ないとターゲットリーチ等が出ないことがある。",
 						"開封・クリックは配信の翌日以降に集計される。",
@@ -335,6 +343,74 @@ export function registerTools(server: McpServer, env: Env): void {
 					confirmTokenExpiresAt: new Date(exp).toISOString(),
 					next: "内容と送信人数をユーザーに見せて承認を待つ。自分だけに試し送りするなら test_send_broadcast。やめるなら discard_broadcast_draft。",
 				});
+			} catch (e) {
+				return fail(e);
+			}
+		},
+	);
+
+	server.registerTool(
+		"find_friend",
+		{
+			title: "友だちを名前で探す",
+			description:
+				"LINEの表示名の一部で友だちを探し、ID と表示名だけを返す（テスト受信者の登録に使う）。表示名は本名と違うことがある。",
+			inputSchema: z.object({ name: z.string().min(1).describe("LINEの表示名の一部") }),
+			annotations: { readOnlyHint: true, openWorldHint: false },
+		},
+		async ({ name }) => {
+			try {
+				const page = await h.get<{ items?: Rec[] }>(
+					`/api/friends?limit=20&includeTags=false&lineAccountId=${encodeURIComponent(h.accountId)}&search=${encodeURIComponent(name)}`,
+				);
+				return ok({
+					friends: (page.items ?? []).map((f) => ({
+						id: f.id,
+						displayName: pick(f, "displayName", "display_name"),
+						isFollowing: pick(f, "isFollowing", "is_following"),
+					})),
+				});
+			} catch (e) {
+				return fail(e);
+			}
+		},
+	);
+
+	server.registerTool(
+		"get_test_recipients",
+		{
+			title: "テスト受信者を見る",
+			description: "test_send_broadcast で試し送りが届く相手（テスト受信者）の一覧を返す。",
+			annotations: { readOnlyHint: true, openWorldHint: false },
+		},
+		async () => {
+			try {
+				const r = await h.get<Rec[]>(
+					`/api/account-settings/test-recipients?accountId=${encodeURIComponent(h.accountId)}`,
+				);
+				return ok({ testRecipients: r.map((f) => ({ id: f.id, displayName: f.displayName })) });
+			} catch (e) {
+				return fail(e);
+			}
+		},
+	);
+
+	server.registerTool(
+		"set_test_recipients",
+		{
+			title: "テスト受信者を設定",
+			description:
+				"試し送りが届く相手を、指定した友だちIDの一覧で置き換える（find_friend で調べたID）。ユーザーが誰を登録するか明示したときだけ使う。",
+			inputSchema: z.object({ friendIds: z.array(z.string()).min(1).max(5) }),
+			annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+		},
+		async ({ friendIds }) => {
+			try {
+				await h.call("PUT", "/api/account-settings/test-recipients", { accountId: h.accountId, friendIds });
+				const r = await h.get<Rec[]>(
+					`/api/account-settings/test-recipients?accountId=${encodeURIComponent(h.accountId)}`,
+				);
+				return ok({ success: true, testRecipients: r.map((f) => ({ id: f.id, displayName: f.displayName })) });
 			} catch (e) {
 				return fail(e);
 			}
