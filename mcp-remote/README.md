@@ -42,7 +42,7 @@ claude.ai ──(OAuth: Google)──▶ yoru-line-mcp ──(Bearer APIキー)�
 ## デプロイ（GitHub Actions・推奨）
 
 `deploy/yoru-line-mcp` ブランチに push すると `.github/workflows/deploy-yoru-line-mcp.yml` が動き、
-KV の用意 → デプロイ → シークレット登録 → 疎通確認 まで行う。main への push では動かない。
+KV の id 確認 → デプロイ → シークレット登録 → 疎通確認 まで行う。main への push では動かない。
 
 必要な Actions シークレット（リポジトリの Settings → Secrets and variables → Actions）:
 - `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`（既存。本番デプロイと共用）
@@ -50,6 +50,7 @@ KV の用意 → デプロイ → シークレット登録 → 疎通確認 ま�
 - `YORU_MCP_HARNESS_API_KEY`（`system/line/.mcp.json` の LINE_HARNESS_API_KEY と同じ値）
 
 署名鍵（SIGNING_KEY）と Cookie 鍵は初回だけワークフローが乱数で作る。
+KV（`yoru-line-mcp-OAUTH_KV`）は Cloudflare 管理画面で手動作成済みで、id は `wrangler.jsonc` に記載（デプロイ用トークンに KV 作成権限が無いため）。
 
 ---
 

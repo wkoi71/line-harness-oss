@@ -20,8 +20,8 @@
   "kv_namespaces": [
     {
       "binding": "OAUTH_KV",
-      // `npx wrangler kv namespace create OAUTH_KV` で作り、表示された id をここに貼る
-      "id": "REPLACE_WITH_KV_ID"
+      // Cloudflare 管理画面で作成した yoru-line-mcp-OAUTH_KV（デプロイ用トークンにKV作成権限が無いため手動作成）
+      "id": "bff9a1e0dfd44ebea9a503f4bf9dcc28"
     }
   ],
   "observability": { "enabled": true },
